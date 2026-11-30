@@ -3,11 +3,23 @@
     import { alert } from '$lib/utils/utils';
     import { invalidateAll } from '$app/navigation';
     import type { PageData } from './$types';
+    import {onMount} from "svelte";
 
     let { data }: { data: PageData } = $props();
-    const version = $derived(data.version)
+    let version = $derived(data.version);
+    onMount(async () => {
+        try {
+            version = await window.api.getAppVersion();
+        } catch (err) {
+            console.error('Failed to load version:', err);
+            version = 'Unknown';
+        }
+    });
+
     let backupDir = $derived<string>(data.backupDir || '');
     let isProcessing = $state(false);
+    let isPublishOpen = $state(false);
+
     let githubOwner = $state('');
     let githubRepo = $state('');
     let githubBranch = $state('main');
@@ -242,132 +254,197 @@
 </script>
 
 <div class="h-full w-full bg-surface flex justify-center py-6">
-    <div class="py-6 max-w-3xl w-full gap-4 flex flex-col overflow-y-auto px-4">
-        <h2 class="text-lg font-bold text-slate-900 pb-4 border-b">Public Schedule Website</h2>
-        <div class="bg-tertiary shadow-xl rounded-lg p-6 border-t-6 rounded-t-none border-secondary flex flex-col gap-4">
-            <p class="text-sm text-text-muted">
-                Publish an encrypted, read-only calendar to a dedicated <strong>public</strong> GitHub repository. The app creates or updates
-                <code>docs/index.html</code> and <code>docs/schedule.json</code> with encrypted event data for the next year.
-                Use a repository where replacing <code>docs/index.html</code> is okay, and make sure it has an initial commit on the selected branch.
-            </p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label class="text-xs font-bold uppercase text-slate-500">
-                    GitHub owner
-                    <input bind:value={githubOwner} autocomplete="off" class="mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-500 normal-case" placeholder="account or organization" />
-                </label>
-                <label class="text-xs font-bold uppercase text-slate-500">
-                    Repository
-                    <input bind:value={githubRepo} autocomplete="off" class="mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-500 normal-case" placeholder="public-calendar" />
-                </label>
-                <label class="text-xs font-bold uppercase text-slate-500">
-                    Branch
-                    <input bind:value={githubBranch} autocomplete="off" class="mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-500 normal-case" placeholder="main" />
-                </label>
-            </div>
-            <div class="flex flex-col gap-2">
-                <label for="schedule-password" class="text-xs font-bold uppercase text-slate-500">Shared schedule password (at least 12 characters)</label>
-                <input
-                    id="schedule-password"
-                    bind:value={sharedSchedulePassword}
-                    type="password"
-                    minlength="12"
-                    maxlength="1024"
-                    autocomplete="new-password"
-                    class="w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-500"
-                    placeholder={sharedSchedulePasswordSaved ? 'Saved securely; leave blank to use it' : 'Set a password for calendar visitors'}
-                />
-                <div class="flex flex-wrap items-center gap-3 text-black">
-                    <Button
-                        variant="subtle"
-                        onclick={handleSaveSchedulePassword}
-                        disabled={!secureStorageAvailable || sharedSchedulePassword.length < 12}
-                    >
-                        Save shared password securely
+    <div class="py-6 max-w-4xl w-full gap-6 flex flex-col px-4 overflow-y-auto">
+
+        <!-- Database Backup & Recovery (Primary Focus) -->
+        <div>
+            <h2 class="text-lg font-bold text-slate-900 pb-3 border-b mb-4">Database Backup & Recovery</h2>
+            <div class="bg-tertiary shadow-xl rounded-lg p-6 border-t-6 rounded-t-none border-secondary">
+                <div class="mb-5">
+                    <label for="backup-dir" class="text-xs font-bold uppercase text-slate-500 block mb-1">
+                        Backup Storage Directory
+                    </label>
+                    <div class="flex gap-2">
+                        <input
+                                id="backup-dir"
+                                type="text"
+                                readonly
+                                value={backupDir || 'No folder selected'}
+                                class="flex-1 px-3 py-2 text-sm bg-slate-50 border rounded-md text-slate-600 focus:outline-none"
+                        />
+                        <Button variant="subtle" onclick={handleSelectDirectory}>Browse</Button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap gap-3">
+                    <Button onclick={handleCreateBackup} disabled={!backupDir || isProcessing}>
+                        {isProcessing ? 'Working...' : 'Export Backup JSON'}
                     </Button>
-                    {#if sharedSchedulePasswordSaved}
-                        <span class="text-xs text-green-700">A shared password is saved on this device.</span>
-                        <button type="button" class="text-xs underline" onclick={handleForgetSchedulePassword}>Forget saved password</button>
+                    <Button variant="subtle" onclick={handleRestoreBackup} disabled={isProcessing}>
+                        Import & Merge JSON
+                    </Button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Public Schedule Website (Collapsible Accordion + Horizontal Grid) -->
+        <div class="bg-tertiary shadow-xl rounded-lg border-t-6 rounded-t-none border-secondary">
+            <button
+                    type="button"
+                    onclick={() => (isPublishOpen = !isPublishOpen)}
+                    aria-expanded={isPublishOpen}
+                    class="w-full p-6 flex items-center justify-between bg-tertiary hover:bg-slate-50/80 transition-colors cursor-pointer text-left"
+            >
+                <div class="flex items-center gap-3">
+                    <div>
+                        <div class="flex items-center gap-2.5">
+                            <h2 class="text-base font-bold text-slate-900">Public Schedule Website</h2>
+                            {#if githubOwner && githubRepo && sharedSchedulePasswordSaved}
+                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-green-100 text-green-800">
+                                    Configured
+                                </span>
+                            {/if}
+                        </div>
+                        <p class="text-xs text-text-muted mt-0.5">
+                            Publish an encrypted, read-only calendar to a public GitHub Pages repository.
+                        </p>
+                    </div>
+                </div>
+                <span class="text-xs font-bold text-slate-500 transition-transform duration-200 {isPublishOpen ? 'rotate-180' : ''}">
+                    ▼
+                </span>
+            </button>
+
+            {#if isPublishOpen}
+                <div class="px-6 pb-6 pt-4 border-t border-slate-200/80 flex flex-col gap-5">
+                    <!-- Repository Coordinates (3 Columns) -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label class="text-xs font-bold uppercase text-slate-500">
+                            GitHub owner
+                            <input
+                                    bind:value={githubOwner}
+                                    autocomplete="off"
+                                    class="mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-400 normal-case"
+                                    placeholder="account or organization"
+                            />
+                        </label>
+                        <label class="text-xs font-bold uppercase text-slate-500">
+                            Repository
+                            <input
+                                    bind:value={githubRepo}
+                                    autocomplete="off"
+                                    class="mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-400 normal-case"
+                                    placeholder="public-calendar"
+                            />
+                        </label>
+                        <label class="text-xs font-bold uppercase text-slate-500">
+                            Branch
+                            <input
+                                    bind:value={githubBranch}
+                                    autocomplete="off"
+                                    class="mt-1 w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-400 normal-case"
+                                    placeholder="main"
+                            />
+                        </label>
+                    </div>
+
+                    <!-- Security & Credentials (2 Columns Side-by-Side) -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Shared Schedule Password -->
+                        <div class="flex flex-col gap-2 bg-slate-50/70 p-3.5 rounded-md border border-slate-200/70">
+                            <label for="schedule-password" class="text-xs font-bold uppercase text-slate-500">
+                                Shared password (min 12 chars)
+                            </label>
+                            <input
+                                    id="schedule-password"
+                                    bind:value={sharedSchedulePassword}
+                                    type="password"
+                                    minlength="12"
+                                    maxlength="1024"
+                                    autocomplete="new-password"
+                                    class="w-full rounded-md border bg-white px-3 py-1.5 text-sm !text-slate-900 placeholder:text-slate-400"
+                                    placeholder={sharedSchedulePasswordSaved ? 'Saved securely; blank to keep' : 'Set visitor password'}
+                            />
+                            <div class="flex flex-wrap items-center justify-between gap-2 mt-1">
+                                <Button
+                                        variant="subtle"
+                                        onclick={handleSaveSchedulePassword}
+                                        disabled={!secureStorageAvailable || sharedSchedulePassword.length < 12}
+                                >
+                                    Save password
+                                </Button>
+                                {#if sharedSchedulePasswordSaved}
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-xs text-green-700 font-medium">Saved</span>
+                                        <button type="button" class="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer" onclick={handleForgetSchedulePassword}>
+                                            Forget
+                                        </button>
+                                    </div>
+                                {/if}
+                            </div>
+                            {#if !secureStorageAvailable}
+                                <p class="text-xs text-amber-700">Secure storage unavailable; enter each time.</p>
+                            {/if}
+                        </div>
+
+                        <!-- GitHub Access Token -->
+                        <div class="flex flex-col gap-2 bg-slate-50/70 p-3.5 rounded-md border border-slate-200/70">
+                            <label for="github-token" class="text-xs font-bold uppercase text-slate-500">
+                                GitHub fine-grained token
+                            </label>
+                            <input
+                                    id="github-token"
+                                    bind:value={githubToken}
+                                    type="password"
+                                    autocomplete="new-password"
+                                    class="w-full rounded-md border bg-white px-3 py-1.5 text-sm !text-slate-900 placeholder:text-slate-400"
+                                    placeholder={githubTokenSaved ? 'Saved securely; blank to keep' : 'Paste token to publish'}
+                            />
+                            <div class="flex flex-wrap items-center justify-between gap-2 mt-1">
+                                <label class="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+                                    <input type="checkbox" bind:checked={rememberGitHubToken} disabled={!secureStorageAvailable} />
+                                    Remember encrypted
+                                </label>
+                                {#if githubTokenSaved}
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-xs text-green-700 font-medium">Saved</span>
+                                        <button type="button" class="text-xs text-slate-500 hover:text-slate-800 underline cursor-pointer" onclick={handleForgetGitHubToken}>
+                                            Forget
+                                        </button>
+                                    </div>
+                                {/if}
+                            </div>
+                            {#if !secureStorageAvailable}
+                                <p class="text-xs text-amber-700">Secure storage unavailable; enter each time.</p>
+                            {/if}
+                        </div>
+                    </div>
+
+                    <!-- Footer: Compact Help Text + Action Buttons -->
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-100">
+                        <p class="text-xs text-text-muted max-w-md">
+                            Requires <strong>Contents: Read and write</strong> permission. Publishes encrypted AES-GCM data to <code>docs/</code> for GitHub Pages (branch <strong>{githubBranch || 'main'}</strong>).
+                        </p>
+                        <div class="flex flex-wrap items-center gap-2 shrink-0">
+                            <Button variant="subtle" onclick={handleSaveGitHubSettings} disabled={isProcessing || !hasLoadedGitHubConfig}>
+                                Save settings
+                            </Button>
+                            <Button
+                                    onclick={handlePublishSchedule}
+                                    disabled={isProcessing || !hasLoadedGitHubConfig || !githubOwner.trim() || !githubRepo.trim()}
+                            >
+                                {isProcessing ? 'Publishing…' : 'Publish schedule'}
+                            </Button>
+                        </div>
+                    </div>
+
+                    {#if publishResult}
+                        <p class="text-xs font-medium text-green-700 bg-green-50 p-2.5 rounded border border-green-200">{publishResult}</p>
                     {/if}
                 </div>
-                {#if !secureStorageAvailable}
-                    <p class="text-xs text-amber-700">Secure storage is unavailable. Enter the shared password here each time you publish; it cannot be saved on this device.</p>
-                {/if}
-            </div>
-            <div class="flex flex-col gap-2">
-                <label for="github-token" class="text-xs font-bold uppercase text-slate-500">GitHub fine-grained personal access token</label>
-                <input
-                    id="github-token"
-                    bind:value={githubToken}
-                    type="password"
-                    autocomplete="new-password"
-                    class="w-full rounded-md border bg-white px-3 py-2 text-sm !text-slate-900 placeholder:text-slate-500"
-                    placeholder={githubTokenSaved ? 'Saved securely; leave blank to use it' : 'Paste token to publish'}
-                />
-                <label class="flex items-center gap-2 text-sm text-text-muted">
-                    <input type="checkbox" bind:checked={rememberGitHubToken} disabled={!secureStorageAvailable} />
-                    Remember token encrypted on this device
-                </label>
-                {#if !secureStorageAvailable}
-                    <p class="text-xs text-amber-700">Secure token storage is unavailable. The token can be entered for each publish but cannot be remembered.</p>
-                {/if}
-                {#if githubTokenSaved}
-                    <div class="flex items-center gap-3">
-                        <span class="text-xs text-green-700">A token is saved securely on this device.</span>
-                        <button type="button" class="text-xs underline" onclick={handleForgetGitHubToken}>Forget saved token</button>
-                    </div>
-                {/if}
-            </div>
-            <div class="text-sm text-text-muted space-y-1">
-                <p>Create a fine-grained token for this repository with <strong>Contents: Read and write</strong> permission. The token is sent only to GitHub by the app.</p>
-                <p>Choose a long, unique shared password and give it only to people who should view the calendar. The password itself is never published; the JSON is encrypted with AES-GCM.</p>
-                <p>After publishing, enable Pages in GitHub: <strong>Settings → Pages → Deploy from a branch → {githubBranch || 'main'} → /docs</strong>.</p>
-                <p>The website and encrypted JSON remain publicly downloadable. Password encryption protects the event contents, but cannot hide that a schedule exists or prevent password guessing against a weak password.</p>
-            </div>
-            <div class="flex flex-wrap gap-3">
-                <Button variant="subtle" onclick={handleSaveGitHubSettings} disabled={isProcessing || !hasLoadedGitHubConfig}>
-                    Save GitHub settings
-                </Button>
-                <Button
-                    onclick={handlePublishSchedule}
-                    disabled={isProcessing || !hasLoadedGitHubConfig || !githubOwner.trim() || !githubRepo.trim()}
-                >
-                    {isProcessing ? 'Publishing…' : 'Publish schedule'}
-                </Button>
-            </div>
-            {#if publishResult}
-                <p class="text-sm text-green-700">{publishResult}</p>
             {/if}
         </div>
 
-        <h2 class="mt-5 text-lg font-bold text-slate-900 pb-4 border-b">Database Backup & Recovery</h2>
-        <div class=" bg-tertiary shadow-xl rounded-lg p-6 border-t-6 rounded-t-none border-secondary">
-            <div class="mb-6">
-                <label for="backup-dir" class="text-xs font-bold uppercase text-slate-500">
-                    Backup Storage Directory
-                </label>
-                <div class="flex gap-2">
-                    <input
-                            id="backup-dir"
-                            type="text"
-                            readonly
-                            value={backupDir || 'No folder selected'}
-                            class="flex-1 px-3 py-2 text-sm bg-slate-50 border rounded-md text-slate-600 focus:outline-none"
-                    />
-                    <Button variant="subtle" onclick={handleSelectDirectory}>Browse</Button>
-                </div>
-            </div>
-
-            <div class="flex gap-3">
-                <Button onclick={handleCreateBackup} disabled={!backupDir || isProcessing}>
-                    {isProcessing ? 'Working...' : 'Export Backup JSON'}
-                </Button>
-                <Button variant="subtle" onclick={handleRestoreBackup} disabled={isProcessing}>
-                    Import & Merge JSON
-                </Button>
-            </div>
-        </div>
         <span class="text-xs text-text-muted font-mono">v{version}</span>
-
     </div>
-
 </div>

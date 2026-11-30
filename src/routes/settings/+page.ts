@@ -14,7 +14,7 @@ export const load: PageLoad = async () => {
     } catch (err) {
         console.error('Failed to load backup directory in +page.ts:', err);
     }
-    const version = await window.api.getAppVersion();
+    const version: string = await window.api.getAppVersion();
     return {
         backupDir: '',
         version
