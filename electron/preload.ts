@@ -56,5 +56,8 @@ contextBridge.exposeInMainWorld("publicScheduleAPI", {
         ipcRenderer.invoke("publicSchedule:saveConfig", config),
     saveToken: (token: string) => ipcRenderer.invoke("publicSchedule:saveToken", token),
     clearToken: () => ipcRenderer.invoke("publicSchedule:clearToken"),
-    publish: (token?: string) => ipcRenderer.invoke("publicSchedule:publish", { token })
+    savePassword: (password: string) => ipcRenderer.invoke("publicSchedule:savePassword", password),
+    clearPassword: () => ipcRenderer.invoke("publicSchedule:clearPassword"),
+    publish: (token?: string, password?: string) =>
+        ipcRenderer.invoke("publicSchedule:publish", { token, password })
 });

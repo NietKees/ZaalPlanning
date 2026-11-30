@@ -20,6 +20,7 @@ interface PublicScheduleConfig {
     repo: string;
     branch: string;
     tokenSaved: boolean;
+    passwordSaved: boolean;
     secureStorageAvailable: boolean;
 }
 
@@ -77,7 +78,9 @@ declare global {
             }>>;
             saveToken: (token: string) => Promise<IpcResponse<boolean>>;
             clearToken: () => Promise<IpcResponse<boolean>>;
-            publish: (token?: string) => Promise<IpcResponse<{ eventCount: number; path: string }>>;
+            savePassword: (password: string) => Promise<IpcResponse<boolean>>;
+            clearPassword: () => Promise<IpcResponse<boolean>>;
+            publish: (token?: string, password?: string) => Promise<IpcResponse<{ eventCount: number; path: string }>>;
         };
     }
 }

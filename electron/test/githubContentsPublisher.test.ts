@@ -45,4 +45,16 @@ describe('GitHub schedule publishing', () => {
             { path: 'docs/index.html', content: '<h1>Calendar</h1>' }
         ], fetcher)).rejects.toThrow('Resource not accessible by integration');
     });
+
+    it('explains that a missing branch must be initialized before publishing', async () => {
+        const fetcher = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response('', { status: 404 }))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 }));
+
+        await expect(publishGitHubContentsFiles(config, [
+            { path: 'docs/index.html', content: '<h1>Calendar</h1>' }
+        ], fetcher)).rejects.toThrow(
+            'GitHub could not find branch "main" in schedule-owner/public-calendar'
+        );
+    });
 });

@@ -6,18 +6,26 @@ import { db } from '../db';
 import { bookingTable, locationTable, settingsTable } from '../schema';
 import type { IpcResponse } from '../../../src/lib/types';
 import { createPublicSchedule } from '../publicScheduleData';
+import { encryptPublicSchedule } from '../publicScheduleEncryption';
 import { publishGitHubContentsFiles } from '../githubContentsPublisher';
 
 const OWNER_KEY = 'publicScheduleOwner';
 const REPO_KEY = 'publicScheduleRepo';
 const BRANCH_KEY = 'publicScheduleBranch';
 const TOKEN_KEY = 'publicScheduleGitHubToken';
+const PASSWORD_KEY = 'publicScheduleEncryptionPassword';
 const SCHEDULE_PATH = 'docs/schedule.json';
 const VIEWER_PATH = 'docs/index.html';
 
 function secureTokenStorageAvailable(): boolean {
-    return safeStorage.isEncryptionAvailable() &&
-        safeStorage.getSelectedStorageBackend() !== 'basic_text';
+    if (!safeStorage.isEncryptionAvailable()) return false;
+
+    const getSelectedStorageBackend = safeStorage.getSelectedStorageBackend;
+    if (typeof getSelectedStorageBackend !== 'function') {
+        return process.platform === 'win32' || process.platform === 'darwin';
+    }
+
+    return getSelectedStorageBackend.call(safeStorage) !== 'basic_text';
 }
 
 interface GitHubConfig {
@@ -63,9 +71,18 @@ function tokenFromStorage(): string | undefined {
     return safeStorage.decryptString(Buffer.from(encryptedToken, 'base64'));
 }
 
+function passwordFromStorage(): string | undefined {
+    const encryptedPassword = getSetting(PASSWORD_KEY);
+    if (!encryptedPassword) return undefined;
+    if (!secureTokenStorageAvailable()) {
+        throw new Error('Secure password storage is unavailable. Enter the shared password before publishing.');
+    }
+    return safeStorage.decryptString(Buffer.from(encryptedPassword, 'base64'));
+}
+
 ipcMain.handle('publicSchedule:getConfig', (): IpcResponse<GitHubConfig & {
-    branch: string;
     tokenSaved: boolean;
+    passwordSaved: boolean;
     secureStorageAvailable: boolean;
 }> => {
     try {
@@ -76,6 +93,7 @@ ipcMain.handle('publicSchedule:getConfig', (): IpcResponse<GitHubConfig & {
                 repo: getSetting(REPO_KEY) ?? '',
                 branch: getSetting(BRANCH_KEY) ?? 'main',
                 tokenSaved: Boolean(getSetting(TOKEN_KEY)),
+                passwordSaved: Boolean(getSetting(PASSWORD_KEY)),
                 secureStorageAvailable: secureTokenStorageAvailable()
             }
         };
@@ -119,7 +137,29 @@ ipcMain.handle('publicSchedule:clearToken', (): IpcResponse<boolean> => {
     }
 });
 
-ipcMain.handle('publicSchedule:publish', async (_event, input: { token?: string }): Promise<IpcResponse<{ eventCount: number; path: string }>> => {
+ipcMain.handle('publicSchedule:savePassword', (_event, password: string): IpcResponse<boolean> => {
+    try {
+        if (password.length < 12) throw new Error('The shared password must be at least 12 characters.');
+        if (!secureTokenStorageAvailable()) {
+            throw new Error('Secure password storage is unavailable on this device. Enter the password each time you publish.');
+        }
+        setSetting(PASSWORD_KEY, safeStorage.encryptString(password).toString('base64'));
+        return { status: 'success', data: true };
+    } catch (error) {
+        return { status: 'error', error: error instanceof Error ? error.message : 'Failed to securely save the shared password.' };
+    }
+});
+
+ipcMain.handle('publicSchedule:clearPassword', (): IpcResponse<boolean> => {
+    try {
+        deleteSetting(PASSWORD_KEY);
+        return { status: 'success', data: true };
+    } catch (error) {
+        return { status: 'error', error: error instanceof Error ? error.message : 'Failed to remove the saved password.' };
+    }
+});
+
+ipcMain.handle('publicSchedule:publish', async (_event, input: { token?: string; password?: string }): Promise<IpcResponse<{ eventCount: number; path: string }>> => {
     try {
         const config = validateConfig({
             owner: getSetting(OWNER_KEY) ?? '',
@@ -128,6 +168,8 @@ ipcMain.handle('publicSchedule:publish', async (_event, input: { token?: string 
         });
         const token = input.token?.trim() || tokenFromStorage();
         if (!token) throw new Error('Enter a GitHub token or save one securely in settings.');
+        const password = input.password || passwordFromStorage();
+        if (!password) throw new Error('Set or enter the shared password before publishing.');
 
         const bookings = await Promise.resolve(db.query.bookingTable.findMany({
             with: { location: true }
@@ -146,7 +188,7 @@ ipcMain.handle('publicSchedule:publish', async (_event, input: { token?: string 
         const viewerContent = await fs.readFile(viewerPath, 'utf8');
         const files = [
             { path: VIEWER_PATH, content: viewerContent },
-            { path: SCHEDULE_PATH, content: `${JSON.stringify(schedule, null, 2)}\n` }
+            { path: SCHEDULE_PATH, content: encryptPublicSchedule(`${JSON.stringify(schedule, null, 2)}\n`, password) }
         ];
         await publishGitHubContentsFiles({ ...config, token }, files);
 

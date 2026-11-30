@@ -52,6 +52,12 @@ export async function publishGitHubContentsFiles(
         });
         if (!published.ok) {
             const details = await published.json().catch(() => ({})) as { message?: string };
+            if (published.status === 404) {
+                throw new Error(
+                    `GitHub could not find branch "${config.branch}" in ${config.owner}/${config.repo}, or the token cannot access it. ` +
+                    `Create an initial commit on that branch and ensure the token has Contents read and write permission.`
+                );
+            }
             throw new Error(details.message || `GitHub returned HTTP ${published.status} while publishing ${file.path}.`);
         }
     }
